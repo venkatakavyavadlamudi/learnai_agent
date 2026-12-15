@@ -1,0 +1,185 @@
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Depends
+)
+
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from fastapi.middleware.cors import CORSMiddleware
+
+from pydantic import BaseModel
+
+from app.graph import agent
+
+from app.tools.supabase_tools import supabase
+
+import os
+
+
+# Create FastAPI application
+app = FastAPI(
+    title="LearnAI Performance Agent API",
+    description=(
+        "AI Student Performance and "
+        "Placement Readiness Agent"
+    ),
+    version="1.0.0"
+)
+
+
+# Frontend URL
+FRONTEND_ORIGIN = os.getenv(
+    "FRONTEND_ORIGIN",
+    "https://learnai-student-learning-career-success.ai.studio"
+)
+
+
+# Configure CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        FRONTEND_ORIGIN,
+        "http://localhost:3000",
+        "http://localhost:5173"
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"]
+)
+
+
+# Authentication
+security = HTTPBearer()
+
+
+# Request model
+class AnalysisRequest(BaseModel):
+
+    student_id: str
+
+
+# Verify logged-in user and student ownership
+def verify_student_access(
+    student_id: str,
+    credentials: HTTPAuthorizationCredentials
+):
+
+    token = credentials.credentials
+
+    try:
+
+        auth_response = supabase.auth.get_user(token)
+
+        user = getattr(
+            auth_response,
+            "user",
+            None
+        )
+
+        if not user:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or expired access token."
+            )
+
+        user_id = user.id
+
+        result = (
+            supabase.table("students")
+            .select("student_id")
+            .eq("user_id", user_id)
+            .eq("student_id", student_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not result.data:
+
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "You are not authorized "
+                    "to access this student record."
+                )
+            )
+
+        return True
+
+    except HTTPException:
+        raise
+
+    except Exception:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication failed."
+        )
+
+
+# Home endpoint
+@app.get("/")
+def home():
+
+    return {
+        "message": (
+            "Welcome to LearnAI "
+            "Performance Agent API"
+        ),
+        "status": "running"
+    }
+
+
+# Health check
+@app.get("/health")
+def health():
+
+    return {
+        "status": "healthy"
+    }
+
+
+# Analyze student
+@app.post("/analyze")
+def analyze_student(
+    request: AnalysisRequest,
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+
+    # Verify that this user can access this student ID.
+    verify_student_access(
+        request.student_id,
+        credentials
+    )
+
+    # Initial agent state
+    initial_state = {
+        "student_id": request.student_id
+    }
+
+    try:
+
+        # Execute LangGraph agent
+        result = agent.invoke(initial_state)
+
+        if result.get("error"):
+
+            raise HTTPException(
+                status_code=400,
+                detail=result["error"]
+            )
+
+        return {
+            "status": "success",
+            "data": result.get("final_response", {})
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
