@@ -29,25 +29,28 @@ app = FastAPI(
 
 
 # Frontend URL
-FRONTEND_ORIGIN = os.getenv(
-    "FRONTEND_ORIGIN",
+FRONTEND_ORIGINS = os.getenv(
+    "FRONTEND_ORIGINS",
     "https://learnai-student-learning-career-success.ai.studio"
 )
 
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in FRONTEND_ORIGINS.split(",")
+    if origin.strip()
+]
 
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        FRONTEND_ORIGIN,
+    allow_origins=ALLOWED_ORIGINS + [
         "http://localhost:3000",
         "http://localhost:5173"
     ],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"]
 )
-
 
 # Authentication
 security = HTTPBearer()
