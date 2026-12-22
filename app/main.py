@@ -41,7 +41,8 @@ ALLOWED_ORIGINS = [
 ]
 
 ALLOWED_ORIGINS.extend([
-    "https://ais-dev-zut3kp2pbofdqmkl2ggytx-918124674064.asia-southeast1.run.app"
+    "https://ais-dev-zut3kp2pbofdqmkl2ggytx-918124674064.asia-southeast1.run.app",
+    "https://aistudio.google.com"
 ])
 
 # Configure CORS
