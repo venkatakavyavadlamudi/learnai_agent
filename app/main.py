@@ -40,6 +40,10 @@ ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+ALLOWED_ORIGINS.extend([
+    "https://ais-dev-zut3kp2pbofdqmkl2ggytx-918124674064.asia-southeast1.run.app"
+])
+
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
