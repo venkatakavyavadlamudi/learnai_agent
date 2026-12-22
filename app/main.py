@@ -149,7 +149,36 @@ def health():
     return {
         "status": "healthy"
     }
+# Local testing endpoint - enabled only in development
+if os.getenv("ENVIRONMENT", "production").lower() == "development":
 
+    @app.post("/analyze-local")
+    def analyze_student_local(request: AnalysisRequest):
+
+        try:
+            result = agent.invoke({
+                "student_id": request.student_id
+            })
+
+            if result.get("error"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=result["error"]
+                )
+
+            return {
+                "status": "success",
+                "data": result.get("final_response", {})
+            }
+
+        except HTTPException:
+            raise
+
+        except Exception as error:
+            raise HTTPException(
+                status_code=500,
+                detail=str(error)
+            )
 
 # Analyze student
 @app.post("/analyze")

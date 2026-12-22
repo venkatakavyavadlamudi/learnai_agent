@@ -1,25 +1,31 @@
+
 from supabase import create_client
+from app.config import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 
-from app.config import (
-    SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY
-)
-
-
-# Create Supabase client
 supabase = create_client(
     SUPABASE_URL,
     SUPABASE_SERVICE_ROLE_KEY
 )
 
+def fetch_optional_table(table_name, student_id, limit=100):
+    """Fetch optional student-specific records without failing the whole request."""
+    try:
+        response = (
+            supabase.table(table_name)
+            .select("*")
+            .eq("student_id", student_id)
+            .limit(limit)
+            .execute()
+        )
+        return response.data or []
+    except Exception as error:
+        print(f"Optional table {table_name} could not be fetched: {error}")
+        return []
 
-def get_student_data(student_id: str):
-    """
-    Fetch all available information for one student.
-    """
 
-    # 1. Fetch basic student information
-    student_result = (
+def get_student_data(student_id):
+    # 1. Fetch the student record
+    student_response = (
         supabase.table("students")
         .select("*")
         .eq("student_id", student_id)
@@ -27,14 +33,13 @@ def get_student_data(student_id: str):
         .execute()
     )
 
-    student_data = (
-        student_result.data[0]
-        if student_result.data
-        else None
-    )
+    if not student_response.data:
+        raise ValueError(f"Student record not found for ID: {student_id}")
 
-    # 2. Fetch existing student features
-    feature_result = (
+    student = student_response.data[0]
+
+    # 2. Fetch existing performance features
+    features_response = (
         supabase.table("student_features")
         .select("*")
         .eq("student_id", student_id)
@@ -42,71 +47,68 @@ def get_student_data(student_id: str):
         .execute()
     )
 
-    features = (
-        feature_result.data[0]
-        if feature_result.data
-        else None
-    )
+    if not features_response.data:
+        raise ValueError(f"Performance features not found for student: {student_id}")
 
-    # These two records are essential for this agent.
-    if not student_data:
-        raise ValueError(
-            f"Student {student_id} was not found."
+    features = features_response.data[0]
+
+    # 3. Get the student's enrolled course using students.course_id
+    course = None
+    modules = []
+
+    course_id = student.get("course_id")
+
+    if course_id:
+        course_response = (
+            supabase.table("courses")
+            .select("*")
+            .eq("course_id", course_id)
+            .limit(1)
+            .execute()
         )
 
-    if not features:
-        raise ValueError(
-            f"Performance features for {student_id} were not found."
+        if course_response.data:
+            course = course_response.data[0]
+
+        # 4. Fetch only content belonging to this course
+        content_response = (
+            supabase.table("content_chunks")
+            .select(
+                "chunk_id, course_id, module_number, topic, content_type"
+            )
+            .eq("course_id", course_id)
+            .order("module_number")
+            .execute()
         )
 
-    # 3. Fetch other student-related records.
-    # These tables are optional, so missing records do not stop analysis.
+        modules = content_response.data or []
 
-    def fetch_optional_table(table_name, limit=100):
-        try:
-            result = (
-                supabase.table(table_name)
-                .select("*")
-                .eq("student_id", student_id)
-                .limit(limit)
-                .execute()
-            )
-
-            return result.data or []
-
-        except Exception as error:
-            print(
-                f"Could not fetch {table_name}: {error}"
-            )
-            return []
-
+    # 5. Fetch the student's existing learning and performance history
     skills = fetch_optional_table(
-        "skill_assessments"
+        "skill_assessments", student_id, limit=100
     )
 
     engagement = fetch_optional_table(
-        "weekly_engagement",
-        limit=20
+        "weekly_engagement", student_id, limit=20
     )
 
     practice = fetch_optional_table(
-        "practice_sessions",
-        limit=20
+        "practice_sessions", student_id, limit=20
     )
 
     interviews = fetch_optional_table(
-        "mock_interviews",
-        limit=10
+        "mock_interviews", student_id, limit=10
     )
 
     submissions = fetch_optional_table(
-        "submissions",
-        limit=50
+        "submissions", student_id, limit=50
     )
 
     return {
-        "student_data": student_data,
+        "student_data": student,
         "features": features,
+        "course": course,
+        "modules": modules,
         "skills": skills,
         "engagement": engagement,
         "practice": practice,

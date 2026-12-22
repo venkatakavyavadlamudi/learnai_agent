@@ -1,11 +1,14 @@
+
 from typing import TypedDict, Any
 
 
 class AgentState(TypedDict, total=False):
     student_id: str
-
     student_data: dict
     features: dict
+
+    course: dict
+    modules: list
 
     skills: list
     engagement: list
@@ -14,7 +17,6 @@ class AgentState(TypedDict, total=False):
     submissions: list
 
     performance_report: dict
-
     strong_skills: list
     weak_skills: list
 
@@ -22,7 +24,6 @@ class AgentState(TypedDict, total=False):
     readiness_band: str
 
     recommendations: str
-    study_plan: str
-
+    study_plan: list
     final_response: dict
     error: str

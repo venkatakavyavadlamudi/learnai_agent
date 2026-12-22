@@ -1,10 +1,8 @@
+
 from app.tools.supabase_tools import get_student_data
 
 
 def fetch_student_data(state):
-
-    print("Fetching student data...")
-
     try:
         student_id = state["student_id"]
 
@@ -12,31 +10,27 @@ def fetch_student_data(state):
 
         features = data["features"]
 
-        # Read the existing score and band.
-        # Do not calculate a new readiness score.
-        readiness_score = features.get(
-            "readiness_score"
-        )
-
-        readiness_band = features.get(
-            "readiness_band"
-        )
-
         return {
             "student_data": data["student_data"],
             "features": features,
+
+            "course": data["course"],
+            "modules": data["modules"],
+
             "skills": data["skills"],
             "engagement": data["engagement"],
             "practice": data["practice"],
             "interviews": data["interviews"],
             "submissions": data["submissions"],
-            "readiness_score": readiness_score,
-            "readiness_band": readiness_band,
+
+            # Use the existing values. Do not calculate a new score.
+            "readiness_score": features.get("readiness_score"),
+            "readiness_band": features.get("readiness_band"),
+
             "error": ""
         }
 
     except Exception as error:
-
         return {
             "error": str(error)
         }
