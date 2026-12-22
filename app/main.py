@@ -112,11 +112,15 @@ def verify_student_access(
     except HTTPException:
         raise
 
-    except Exception:
-
+    except Exception as e:
+        print(
+            f"Authentication verification error: "
+            f"{type(e).__name__}: {e}",
+            flush=True
+        )
         raise HTTPException(
             status_code=401,
-            detail="Authentication failed."
+            detail="Authentication failed. Check server logs."
         )
 
 
