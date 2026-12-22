@@ -68,22 +68,15 @@ class AnalysisRequest(BaseModel):
 
 
 # Verify logged-in user and student ownership
-def verify_student_access(
-    student_id: str,
-    credentials: HTTPAuthorizationCredentials
-):
 
+def verify_student_access(student_id, credentials):
+    # Extract the Supabase access token
     token = credentials.credentials
 
+    # Stage 1: Verify the user's Supabase session
     try:
-
         auth_response = supabase.auth.get_user(token)
-
-        user = getattr(
-            auth_response,
-            "user",
-            None
-        )
+        user = getattr(auth_response, "user", None)
 
         if not user:
             raise HTTPException(
@@ -91,25 +84,35 @@ def verify_student_access(
                 detail="Invalid or expired access token."
             )
 
-        user_id = user.id
+    except HTTPException:
+        raise
 
+    except Exception as e:
+        print(
+            f"SUPABASE_AUTH_GET_USER_FAILED: "
+            f"{type(e).__name__}: {e!r}",
+            flush=True
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to verify your Supabase session. Please try again."
+        )
+
+    # Stage 2: Verify student record ownership
+    try:
         result = (
             supabase.table("students")
             .select("student_id")
-            .eq("user_id", user_id)
+            .eq("user_id", user.id)
             .eq("student_id", student_id)
             .limit(1)
             .execute()
         )
 
         if not result.data:
-
             raise HTTPException(
                 status_code=403,
-                detail=(
-                    "You are not authorized "
-                    "to access this student record."
-                )
+                detail="You are not authorized to access this student record."
             )
 
         return True
@@ -119,13 +122,13 @@ def verify_student_access(
 
     except Exception as e:
         print(
-            f"Authentication verification error: "
-            f"{type(e).__name__}: {e}",
+            f"SUPABASE_STUDENT_OWNERSHIP_CHECK_FAILED: "
+            f"{type(e).__name__}: {e!r}",
             flush=True
         )
         raise HTTPException(
-            status_code=401,
-            detail="Authentication failed. Check server logs."
+            status_code=503,
+            detail="Unable to verify student record ownership. Please try again."
         )
 
 
