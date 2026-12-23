@@ -262,8 +262,10 @@ Do not generate a different study plan. Explain the supplied plan.
     }
 
     return {
-        "recommendations": recommendations,
-        "study_plan": study_plan,
-        "final_response": final_response,
-        "error": ""
-    }
+    "recommendations": recommendations,
+    "study_plan": study_plan,
+    "final_response": final_response,
+    "approval_status": "pending",
+    "workflow_status": "waiting_for_approval",
+    "error": ""
+}

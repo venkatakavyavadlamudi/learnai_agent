@@ -4,9 +4,10 @@ from typing import TypedDict, Any
 
 class AgentState(TypedDict, total=False):
     student_id: str
+    thread_id: str
+
     student_data: dict
     features: dict
-
     course: dict
     modules: list
 
@@ -27,3 +28,6 @@ class AgentState(TypedDict, total=False):
     study_plan: list
     final_response: dict
     error: str
+
+    approval_status: str
+    workflow_status: str

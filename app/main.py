@@ -1,34 +1,23 @@
-from fastapi import (
-    FastAPI,
-    HTTPException,
-    Depends
-)
-
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-
-from fastapi.middleware.cors import CORSMiddleware
-
-from pydantic import BaseModel
-
-from app.graph import agent
-
-from app.tools.supabase_tools import supabase
-
+from uuid import uuid4
 import os
 
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
-# Create FastAPI application
+from langgraph.types import Command
+
+from app.graph import agent
+from app.tools.supabase_tools import supabase
+
+
 app = FastAPI(
     title="LearnAI Performance Agent API",
-    description=(
-        "AI Student Performance and "
-        "Placement Readiness Agent"
-    ),
-    version="1.0.0"
+    description="AI Student Performance and Placement Readiness Agent",
+    version="2.0.0"
 )
 
-
-# Frontend URL
 FRONTEND_ORIGINS = os.getenv(
     "FRONTEND_ORIGINS",
     "https://learnai-student-learning-career-success.ai.studio"
@@ -45,7 +34,6 @@ ALLOWED_ORIGINS.extend([
     "https://aistudio.google.com"
 ])
 
-# Configure CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS + [
@@ -57,20 +45,18 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"]
 )
 
-# Authentication
 security = HTTPBearer()
 
 
-# Request model
 class AnalysisRequest(BaseModel):
-
     student_id: str
 
 
-# Verify logged-in user and student ownership
+class DecisionRequest(BaseModel):
+    thread_id: str
+
 
 def verify_student_access(student_id, credentials):
-    # Extract the Supabase access token
     token = credentials.credentials
 
     # Stage 1: Verify the user's Supabase session
@@ -115,8 +101,6 @@ def verify_student_access(student_id, credentials):
                 detail="You are not authorized to access this student record."
             )
 
-        return True
-
     except HTTPException:
         raise
 
@@ -131,99 +115,257 @@ def verify_student_access(student_id, credentials):
             detail="Unable to verify student record ownership. Please try again."
         )
 
+    return True
 
-# Home endpoint
+
+def get_run_snapshot(thread_id):
+    config = {
+        "configurable": {
+            "thread_id": thread_id
+        }
+    }
+
+    snapshot = agent.get_state(config)
+
+    if not snapshot or not snapshot.values:
+        raise HTTPException(
+            status_code=404,
+            detail="Workflow run not found or expired."
+        )
+
+    return config, snapshot
+
+
+def verify_run_owner(thread_id, credentials):
+    config, snapshot = get_run_snapshot(thread_id)
+
+    student_id = snapshot.values.get("student_id")
+
+    if not student_id:
+        raise HTTPException(
+            status_code=404,
+            detail="Student information not found in workflow."
+        )
+
+    verify_student_access(student_id, credentials)
+
+    return config, snapshot
+
+
 @app.get("/")
 def home():
-
     return {
-        "message": (
-            "Welcome to LearnAI "
-            "Performance Agent API"
-        ),
+        "message": "Welcome to LearnAI Performance Agent API",
         "status": "running"
     }
 
 
-# Health check
 @app.get("/health")
 def health():
+    return {"status": "healthy"}
 
-    return {
-        "status": "healthy"
-    }
-# Local testing endpoint - enabled only in development
-if os.getenv("ENVIRONMENT", "production").lower() == "development":
 
-    @app.post("/analyze-local")
-    def analyze_student_local(request: AnalysisRequest):
-
-        try:
-            result = agent.invoke({
-                "student_id": request.student_id
-            })
-
-            if result.get("error"):
-                raise HTTPException(
-                    status_code=400,
-                    detail=result["error"]
-                )
-
-            return {
-                "status": "success",
-                "data": result.get("final_response", {})
-            }
-
-        except HTTPException:
-            raise
-
-        except Exception as error:
-            raise HTTPException(
-                status_code=500,
-                detail=str(error)
-            )
-
-# Analyze student
 @app.post("/analyze")
 def analyze_student(
     request: AnalysisRequest,
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ):
+    verify_student_access(request.student_id, credentials)
 
-    # Verify that this user can access this student ID.
-    verify_student_access(
-        request.student_id,
-        credentials
-    )
+    thread_id = str(uuid4())
 
-    # Initial agent state
-    initial_state = {
-        "student_id": request.student_id
+    config = {
+        "configurable": {
+            "thread_id": thread_id
+        }
     }
 
     try:
+        agent.invoke(
+            {
+                "student_id": request.student_id,
+                "thread_id": thread_id,
+                "approval_status": "pending",
+                "workflow_status": "running"
+            },
+            config=config
+        )
 
-        # Execute LangGraph agent
-        result = agent.invoke(initial_state)
+        _, snapshot = get_run_snapshot(thread_id)
+        state = snapshot.values
 
-        if result.get("error"):
-
+        if state.get("error"):
             raise HTTPException(
                 status_code=400,
-                detail=result["error"]
+                detail=state["error"]
             )
 
         return {
-            "status": "success",
-            "data": result.get("final_response", {})
+            "status": state.get(
+                "workflow_status",
+                "waiting_for_approval"
+            ),
+            "thread_id": thread_id,
+            "approval_status": state.get("approval_status", "pending"),
+            "data": state.get("final_response", {})
         }
 
     except HTTPException:
         raise
 
     except Exception as error:
-
+        print(f"ANALYSIS ERROR: {error}", flush=True)
         raise HTTPException(
             status_code=500,
-            detail=str(error)
+            detail="Student analysis failed."
         )
+
+
+@app.post("/approve")
+def approve_plan(
+    request: DecisionRequest,
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    config, snapshot = verify_run_owner(
+        request.thread_id,
+        credentials
+    )
+
+    state = snapshot.values
+
+    if state.get("approval_status") != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="This plan is not waiting for approval."
+        )
+
+    try:
+        agent.invoke(
+            Command(resume={"decision": "approve"}),
+            config=config
+        )
+
+        _, updated_snapshot = get_run_snapshot(request.thread_id)
+        updated_state = updated_snapshot.values
+
+        return {
+            "status": "success",
+            "workflow_status": updated_state.get("workflow_status"),
+            "approval_status": updated_state.get("approval_status"),
+            "message": "Study plan approved for this workflow.",
+            "data": updated_state.get("final_response", {})
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print(f"APPROVAL ERROR: {error}", flush=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to approve the study plan."
+        )
+
+
+@app.post("/cancel")
+def cancel_plan(
+    request: DecisionRequest,
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    config, snapshot = verify_run_owner(
+        request.thread_id,
+        credentials
+    )
+
+    state = snapshot.values
+
+    if state.get("approval_status") != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="This plan is not waiting for a decision."
+        )
+
+    try:
+        agent.invoke(
+            Command(resume={"decision": "cancel"}),
+            config=config
+        )
+
+        _, updated_snapshot = get_run_snapshot(request.thread_id)
+        updated_state = updated_snapshot.values
+
+        return {
+            "status": "success",
+            "workflow_status": updated_state.get("workflow_status"),
+            "approval_status": updated_state.get("approval_status"),
+            "message": "Pending study plan cancelled."
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print(f"CANCELLATION ERROR: {error}", flush=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to cancel the study plan."
+        )
+
+
+@app.get("/runs/{thread_id}")
+def get_run_status(
+    thread_id: str,
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    _, snapshot = verify_run_owner(thread_id, credentials)
+
+    state = snapshot.values
+
+    return {
+        "thread_id": thread_id,
+        "student_id": state.get("student_id"),
+        "workflow_status": state.get("workflow_status"),
+        "approval_status": state.get("approval_status"),
+        "data": state.get("final_response", {})
+    }
+
+
+# Development-only endpoint
+if os.getenv("ENVIRONMENT", "production").lower() == "development":
+
+    @app.post("/analyze-local")
+    def analyze_student_local(request: AnalysisRequest):
+        thread_id = str(uuid4())
+
+        config = {
+            "configurable": {
+                "thread_id": thread_id
+            }
+        }
+
+        try:
+            agent.invoke(
+                {
+                    "student_id": request.student_id,
+                    "thread_id": thread_id,
+                    "approval_status": "pending",
+                    "workflow_status": "running"
+                },
+                config=config
+            )
+
+            _, snapshot = get_run_snapshot(thread_id)
+            state = snapshot.values
+
+            return {
+                "status": state.get("workflow_status"),
+                "thread_id": thread_id,
+                "approval_status": state.get("approval_status"),
+                "data": state.get("final_response", {})
+            }
+
+        except Exception as error:
+            raise HTTPException(
+                status_code=500,
+                detail=str(error)
+            )
